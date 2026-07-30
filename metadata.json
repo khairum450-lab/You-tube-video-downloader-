@@ -1,0 +1,6 @@
+{
+  "name": "Video Downloader",
+  "description": "YouTube and web video downloader with resolution options, format selection, download manager, and offline playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
