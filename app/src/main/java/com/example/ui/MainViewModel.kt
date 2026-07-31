@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppDatabase
 import com.example.data.DownloadItem
 import com.example.data.DownloadStatus
+import com.example.data.MediaType
 import com.example.model.QualityOption
 import com.example.model.VideoMetadata
 import com.example.service.DownloadManagerService
@@ -19,8 +20,13 @@ data class UiState(
     val isLoadingMetadata: Boolean = false,
     val metadata: VideoMetadata? = null,
     val errorMessage: String? = null,
-    val selectedTab: Int = 0, // 0 = Extract & Download, 1 = Library, 2 = Guide
-    val currentPlayingMedia: DownloadItem? = null
+    val selectedTab: Int = 0, // 0 = Home Dashboard, 1 = In-App Browser, 2 = Downloads, 3 = Guide
+    val currentPlayingMedia: DownloadItem? = null,
+    val browserUrl: String = "https://m.youtube.com",
+    val detectedMetadata: VideoMetadata? = null,
+    val isLinkDetected: Boolean = false,
+    val showQualitySheet: Boolean = false,
+    val activeLibraryTab: Int = 0 // 0 = Downloading (চলমান), 1 = Downloaded (সম্পন্ন)
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -42,37 +48,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedTab = index) }
     }
 
-    fun extractVideoInfo() {
-        val input = _uiState.value.urlInput.trim()
-        if (input.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "ইউটিউব লিংক লিখুন বা পেস্ট করুন (Paste YouTube link)") }
-            return
-        }
+    fun setLibraryTab(index: Int) {
+        _uiState.update { it.copy(activeLibraryTab = index) }
+    }
 
-        val videoId = YouTubeExtractor.extractVideoId(input)
-        if (videoId == null) {
-            _uiState.update { it.copy(errorMessage = "সঠিক ইউটিউব লিংক দিন (Invalid YouTube Link format)") }
-            return
+    fun openInBrowser(url: String) {
+        val targetUrl = if (url.startsWith("http://") || url.startsWith("https://")) {
+            url
+        } else if (url.contains(".")) {
+            "https://$url"
+        } else {
+            "https://www.google.com/search?q=${java.net.URLEncoder.encode(url, "UTF-8")}"
         }
+        
+        _uiState.update { 
+            it.copy(
+                browserUrl = targetUrl,
+                selectedTab = 1, // Switch to Browser Screen
+                isLinkDetected = false,
+                detectedMetadata = null
+            ) 
+        }
+    }
 
+    fun onBrowserUrlChanged(newUrl: String) {
+        _uiState.update { it.copy(browserUrl = newUrl) }
+    }
+
+    fun onVideoLinkDetected(title: String, videoUrl: String, thumbnailUrl: String = "") {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMetadata = true, errorMessage = null, metadata = null) }
-            val meta = YouTubeExtractor.fetchMetadata(input)
-            if (meta != null) {
-                _uiState.update { it.copy(isLoadingMetadata = false, metadata = meta) }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isLoadingMetadata = false,
-                        errorMessage = "ভিডিওর তথ্য আনা ব্যর্থ হয়েছে। আবার চেষ্টা করুন।"
-                    )
-                }
+            val videoId = YouTubeExtractor.extractVideoId(videoUrl) ?: UUID.randomUUID().toString().take(8)
+            val thumb = if (thumbnailUrl.isNotEmpty()) thumbnailUrl else "https://img.youtube.com/vi/$videoId/maxresdefault.jpg"
+            
+            // Generate standard resolution quality options
+            val options = listOf(
+                QualityOption("1080p Full HD", "MP4", "85.4 MB", 85400000L, MediaType.VIDEO, videoUrl),
+                QualityOption("720p HD", "MP4", "45.2 MB", 45200000L, MediaType.VIDEO, videoUrl),
+                QualityOption("480p SD", "MP4", "24.8 MB", 24800000L, MediaType.VIDEO, videoUrl),
+                QualityOption("360p Standard", "MP4", "12.5 MB", 12500000L, MediaType.VIDEO, videoUrl),
+                QualityOption("Audio MP3 (320kbps)", "MP3", "6.4 MB", 6400000L, MediaType.AUDIO, videoUrl)
+            )
+
+            val meta = VideoMetadata(
+                videoId = videoId,
+                title = if (title.isNotBlank()) title else "Web Video ($videoId)",
+                channelName = "Online Media",
+                duration = "04:12",
+                viewsCount = "Detected Link",
+                thumbnailUrl = thumb,
+                originalUrl = videoUrl,
+                options = options
+            )
+
+            _uiState.update {
+                it.copy(
+                    isLinkDetected = true,
+                    detectedMetadata = meta
+                )
             }
         }
     }
 
-    fun startDownload(qualityOption: QualityOption) {
-        val meta = _uiState.value.metadata ?: return
+    fun openQualitySelector(metadata: VideoMetadata? = null) {
+        val targetMeta = metadata ?: _uiState.value.detectedMetadata ?: _uiState.value.metadata
+        if (targetMeta != null) {
+            _uiState.update { it.copy(detectedMetadata = targetMeta, showQualitySheet = true) }
+        }
+    }
+
+    fun closeQualitySelector() {
+        _uiState.update { it.copy(showQualitySheet = false) }
+    }
+
+    fun extractVideoInfo() {
+        val input = _uiState.value.urlInput.trim()
+        if (input.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "ভিডিও লিংক বা সার্চ কিওয়ার্ড লিখুন (Enter video link or query)") }
+            return
+        }
+
+        if (input.contains("http://") || input.contains("https://") || input.contains(".com")) {
+            val videoId = YouTubeExtractor.extractVideoId(input)
+            if (videoId != null) {
+                viewModelScope.launch {
+                    _uiState.update { it.copy(isLoadingMetadata = true, errorMessage = null, metadata = null) }
+                    val meta = YouTubeExtractor.fetchMetadata(input)
+                    if (meta != null) {
+                        _uiState.update { it.copy(isLoadingMetadata = false, metadata = meta, detectedMetadata = meta, showQualitySheet = true) }
+                    } else {
+                        // Open in built-in browser if direct metadata fetch fails
+                        openInBrowser(input)
+                    }
+                }
+            } else {
+                openInBrowser(input)
+            }
+        } else {
+            // Search query -> open in browser
+            openInBrowser(input)
+        }
+    }
+
+    fun startDownload(qualityOption: QualityOption, metadata: VideoMetadata? = null) {
+        val meta = metadata ?: _uiState.value.detectedMetadata ?: _uiState.value.metadata ?: return
         val downloadId = "${meta.videoId}_${qualityOption.format}_${qualityOption.label.replace(" ", "_")}"
 
         val downloadItem = DownloadItem(
@@ -93,7 +171,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         downloadService.startDownload(downloadItem)
-        _uiState.update { it.copy(selectedTab = 1) } // Switch to Library tab to view download
+        _uiState.update { 
+            it.copy(
+                showQualitySheet = false,
+                selectedTab = 2, // Switch to Downloads tab
+                activeLibraryTab = 0 // Show 'Downloading' tab
+            ) 
+        }
     }
 
     fun pauseDownload(id: String) {
@@ -122,10 +206,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectQuickLink(sampleUrl: String) {
         _uiState.update { it.copy(urlInput = sampleUrl, errorMessage = null) }
-        extractVideoInfo()
+        openInBrowser(sampleUrl)
     }
 
     fun clearInput() {
         _uiState.update { it.copy(urlInput = "", metadata = null, errorMessage = null) }
     }
 }
+

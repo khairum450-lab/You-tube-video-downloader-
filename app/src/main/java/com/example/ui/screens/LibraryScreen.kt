@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,15 +43,17 @@ fun LibraryScreen(
     var selectedFilter by remember { mutableStateOf("All") } // All, Video, Audio, Active, Completed
     val context = LocalContext.current
 
-    val filteredList = remember(downloads, selectedFilter) {
-        when (selectedFilter) {
-            "Video" -> downloads.filter { it.mediaType == MediaType.VIDEO }
-            "Audio" -> downloads.filter { it.mediaType == MediaType.AUDIO }
-            "Active" -> downloads.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING || it.status == DownloadStatus.PAUSED }
-            "Completed" -> downloads.filter { it.status == DownloadStatus.COMPLETED }
-            else -> downloads
-        }
+    val uiState by viewModel.uiState.collectAsState()
+
+    val downloadingList = remember(downloads) {
+        downloads.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING || it.status == DownloadStatus.PAUSED }
     }
+
+    val completedList = remember(downloads) {
+        downloads.filter { it.status == DownloadStatus.COMPLETED }
+    }
+
+    val displayList = if (uiState.activeLibraryTab == 0) downloadingList else completedList
 
     Column(
         modifier = modifier
@@ -67,13 +70,13 @@ fun LibraryScreen(
         ) {
             Column {
                 Text(
-                    text = "ডাউনলোড ফাইলসমূহ (Library)",
-                    fontSize = 20.sp,
+                    text = "ডাউনলোড ম্যানেজার (Download Manager)",
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
                 Text(
-                    text = "মোট ${downloads.size} টি ফাইল সংরক্ষিত",
+                    text = "চলমান: ${downloadingList.size} • সম্পন্ন: ${completedList.size}",
                     fontSize = 12.sp,
                     color = Color.Gray
                 )
@@ -107,38 +110,51 @@ fun LibraryScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Filter Chips
-        val filterOptions = listOf(
-            "All" to "সব (${downloads.size})",
-            "Video" to "ভিডিও",
-            "Audio" to "অডিও",
-            "Active" to "চলমান",
-            "Completed" to "সম্পন্ন"
-        )
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(filterOptions) { (key, label) ->
-                FilterChip(
-                    selected = selectedFilter == key,
-                    onClick = { selectedFilter = key },
-                    label = { Text(label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = RedPrimary,
-                        selectedLabelColor = Color.White,
-                        containerColor = DarkSurface,
-                        labelColor = Color.LightGray
-                    ),
-                    shape = RoundedCornerShape(20.dp)
+        // 2 Primary Tabs: 'চলমান' (Downloading) & 'সম্পন্ন' (Downloaded)
+        TabRow(
+            selectedTabIndex = uiState.activeLibraryTab,
+            containerColor = DarkSurface,
+            contentColor = Color.White,
+            indicator = { tabPositions ->
+                TabRowDefaults.Indicator(
+                    modifier = Modifier.tabIndicatorOffset(tabPositions[uiState.activeLibraryTab]),
+                    color = RedPrimary,
+                    height = 3.dp
                 )
-            }
+            },
+            divider = { Divider(color = DarkCardBorder) }
+        ) {
+            Tab(
+                selected = uiState.activeLibraryTab == 0,
+                onClick = { viewModel.setLibraryTab(0) },
+                text = {
+                    Text(
+                        text = "চলমান (${downloadingList.size})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (uiState.activeLibraryTab == 0) RedPrimary else Color.Gray
+                    )
+                },
+                modifier = Modifier.testTag("tab_downloading")
+            )
+            Tab(
+                selected = uiState.activeLibraryTab == 1,
+                onClick = { viewModel.setLibraryTab(1) },
+                text = {
+                    Text(
+                        text = "সম্পন্ন (${completedList.size})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (uiState.activeLibraryTab == 1) RedPrimary else Color.Gray
+                    )
+                },
+                modifier = Modifier.testTag("tab_completed")
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        if (filteredList.isEmpty()) {
+        if (displayList.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -150,21 +166,21 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.DownloadDone,
+                        imageVector = if (uiState.activeLibraryTab == 0) Icons.Default.CloudDownload else Icons.Default.DownloadDone,
                         contentDescription = null,
                         modifier = Modifier.size(64.dp),
                         tint = Color.Gray
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "কোনো ডাউনলোড ফাইল পাওয়া যায়নি",
+                        text = if (uiState.activeLibraryTab == 0) "কোনো ভিডিও ডাউনলোড হচ্ছে না" else "কোনো সম্পন্ন ভিডিও পাওয়া যায়নি",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "ডাউনলোডার ট্যাবে গিয়ে ইউটিউব লিংক থেকে ফাইল ডাউনলোড করুন",
+                        text = "হোম বা ব্রাউজার ট্যাবে গিয়ে ভিডিও সার্চ ও ডাউনলোড করুন",
                         color = Color.Gray,
                         fontSize = 12.sp
                     )
@@ -176,7 +192,7 @@ fun LibraryScreen(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                items(filteredList, key = { it.id }) { item ->
+                items(displayList, key = { it.id }) { item ->
                     DownloadCard(
                         item = item,
                         onPlay = { viewModel.playMedia(item) },
